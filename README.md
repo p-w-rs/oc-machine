@@ -90,13 +90,24 @@ computer, even one without OpenSSH or rsync. The remote end of `rsync` is still 
 rsync installed on the remote machine. Everything else stays plain OpenCode with
 whatever your system has. If the tools are not installed yet (for example, the
 install ran offline), those commands use your system's ssh, with a note, while the
-plugin installs them. The generated config starts with `IgnoreUnknown UseKeychain`,
-so an Apple-only option in a machine's `ssh.options` does not stop OpenSSH. For X11
-forwarding, ssh uses your X server's own `xauth` (XQuartz on macOS), through a small
-wrapper that finds the cookie of XQuartz's display, which only Apple's ssh could
-look up before.
+plugin installs them. The plugin never uses the macOS keychain: keys and passwords
+stay encrypted in its own data folder, the same on macOS and Linux. The generated
+config starts with `IgnoreUnknown UseKeychain` only so that an Apple-only option in a
+machine's `ssh.options` does not stop OpenSSH. For X11 forwarding, ssh uses your X
+server's own `xauth` (XQuartz on macOS), through a small wrapper that finds the cookie
+of XQuartz's display, which only Apple's ssh could look up before.
 Nothing is installed system-wide, and old versions of the tools are removed
 automatically.
+
+**X11: "X11 connection rejected because of wrong authentication".** The forwarded
+display works, but the X program on the remote machine cannot find the cookie sshd
+stored. This happens when the remote keeps it somewhere other than `~/.Xauthority`
+(for example an `/etc/ssh/sshrc` that writes `~/.local/state/xauth/Xauthority`) and
+sets `XAUTHORITY` only in shell startup files: `ssh host cmd`, which is how agents
+run commands, reads none of them. Set it for every login on the remote, e.g. in
+`/etc/security/pam_env.conf` (sshd with `UsePAM yes`):
+`XAUTHORITY DEFAULT=@{HOME}/.local/state/xauth/Xauthority`. Check with
+`ssh -F "$OCM_SSH_CONFIG" <machine> 'echo $XAUTHORITY; xprop -root | head -1'`.
 
 ## What it never changes
 
