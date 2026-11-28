@@ -23,6 +23,7 @@ try { await access(binary) } catch {
   const result = spawnSync("npm", ["install", "--no-save", "--no-package-lock", "--ignore-scripts", "--prefix", hostDir, "--cache", path.join(root, ".local", "npm-cache"), `${cliPackage}@${OPENCODE_VERSION}`], { stdio: "inherit" })
   if (result.status !== 0) throw new Error(`Could not install ${cliPackage}@${OPENCODE_VERSION}`)
 }
+if (process.argv.includes("--install-cli")) { console.log(`OPENCODE_CLI=${binary}`); process.exit(0) }
 
 const base = await mkdtemp(path.join(await realpath(os.tmpdir()), "oc-machine-smoke-"))
 const home = path.join(base, "home"), workspace = path.join(base, "workspace")
