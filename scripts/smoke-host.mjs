@@ -9,7 +9,7 @@ import { createServer } from "node:http"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { PolicyStore, Vault } from "oc-secure-kit"
+import { PolicyStore, ToolEnv, Vault } from "oc-secure-kit"
 import { startSshd } from "../plugin/testsshd.ts"
 
 const OPENCODE_VERSION = "2.4.2"
@@ -38,6 +38,11 @@ if (process.argv.includes("--snapshot")) {
   await verifyRelease(pluginPath)
   console.log(`Using snapshot ${pluginPath}`)
 }
+// The plugin's own ssh, scp, rsync and socat, from the loaded copy's tools/ (what the installer does), shared with the tests.
+const toolsDir = path.join(root, ".local", "test-tools")
+const ownTools = new ToolEnv({ plugin: "oc-machine", manifestDir: path.join(pluginPath, "tools"), dir: toolsDir })
+await ownTools.ensure(line => console.log(line))
+const ownSsh = path.join(await ownTools.root(), "shims", "ssh")
 const SECRET = "smoke-secret-value-8c1f"
 const sshd = await startSshd()
 
@@ -53,7 +58,7 @@ const calls = [
   { name: "machine_env_set", input: { name: "SMOKE_SECRET", description: "Smoke test API token", secret: true } },
   { name: "machine_env_set", input: { name: "SMOKE_DENIED", description: "Denied token", secret: true } },
   { name: "machine_upsert", input: { id: "box", label: "Smoke sshd", ssh: { host: "127.0.0.1", port: sshd.port, user: sshd.user, auth: "key", identityFile: sshd.clientKey, options: { UserKnownHostsFile: path.join(base, "known_hosts") } } } },
-  { name: "shell", input: { description: "Use env vars and ssh", command: 'echo "local=$SMOKE_PLAIN secret=$SMOKE_SECRET denied=[$SMOKE_DENIED]"; ssh -F "$OCM_SSH_CONFIG" box "echo remote-$SMOKE_PLAIN-\\$(id -un)"' } },
+  { name: "shell", input: { description: "Use env vars and ssh", command: 'command -v ssh; echo "local=$SMOKE_PLAIN secret=$SMOKE_SECRET denied=[$SMOKE_DENIED]"; ssh -F "$OCM_SSH_CONFIG" box "echo remote-$SMOKE_PLAIN-\\$(id -un)"' } },
   { name: "shell", input: { description: "Plain command", command: "env | grep -E '^(SMOKE_|OCM_|SSH_ASKPASS)' | cut -d= -f1 > plain-env.txt; echo plain-done" } },
   { name: "machine_test", input: { id: "box" } },
 ]
@@ -89,7 +94,7 @@ await new Promise(resolve => server.listen(0, "127.0.0.1", resolve))
 
 await writeFile(path.join(home, "config", "opencode", "opencode.json"), JSON.stringify({
   $schema: "https://opencode.ai/config.json", model: "probe/probe",
-  plugins: [pluginPath],
+  plugins: [{ package: pluginPath, options: { toolsDirectory: toolsDir } }],
   providers: { probe: {
     package: "@opencode/ai/providers/openai-compatible",
     settings: { baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: "synthetic-not-a-secret" },
@@ -129,6 +134,7 @@ try {
   assert.match(used, /denied=\[\]/)
   assert.match(used, /\$SMOKE_DENIED: use denied by the Machines permission table/)
   assert.match(used, new RegExp(`remote-plain-value-${sshd.user}`), "ssh through the per-command config, with the key passphrase from the vault")
+  assert.ok(used.includes(ownSsh), `the command ran the plugin's own ssh (${ownSsh}), not the system's`)
   assert.equal((await readFile(path.join(workspace, "plain-env.txt"), "utf8")).trim(), "", "a command that references nothing gets nothing")
   assert.ok(toolResults.some(text => text.includes('"ok": true') && text.includes(`"user": "${sshd.user}"`)), "machine_test connected")
   if (pluginPath !== root) await (await import("./install.mjs")).verifyRelease(pluginPath) // running it changed nothing

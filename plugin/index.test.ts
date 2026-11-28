@@ -5,18 +5,23 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createHash } from "node:crypto"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import type { Plugin } from "@opencode/plugin"
-import { PolicyStore, SecretRequests, Vault } from "oc-secure-kit"
+import { PolicyStore, SecretRequests, ToolEnv, Vault } from "oc-secure-kit"
 import plugin, { createPlugin, parseOptions, PLUGIN_ID, SECURE_KIT_VERSION } from "./index.js"
 import { startSshd, type TestSshd } from "./testsshd.js"
 
 const dirs: string[] = []
 let sshd: TestSshd
+/** The plugin's own ssh, scp, sftp, rsync and socat, installed once per tools version and shared by the test runs. */
+const TOOLS_DIR = fileURLToPath(new URL("../.local/test-tools/", import.meta.url))
+const tools = () => new ToolEnv({ plugin: "oc-machine", manifestDir: fileURLToPath(new URL("../tools/", import.meta.url)), dir: TOOLS_DIR })
 // These tests must never change the real account's ssh files.
 const REAL_SSH_FILES = ["authorized_keys", "known_hosts"].map(name => join(homedir(), ".ssh", name))
 const fingerprint = async () => Promise.all(REAL_SSH_FILES.map(async path => createHash("sha256").update(await readFile(path).catch(() => Buffer.from("missing"))).digest("hex")))
 let realBefore: string[]
 before(async () => {
+  await tools().ensure(line => console.log(line))
   realBefore = await fingerprint()
   // Values from the developer's own environment must not leak into tests (or test output).
   for (const name of ["HF_TOKEN", "REGION", "PROD_DB", "T", "A", "TOKEN", "API_TOKEN"]) delete process.env[name]
@@ -42,7 +47,7 @@ async function host(options: Record<string, unknown> = {}, reply: "approve" | "r
   const registration = (list: unknown[], item: unknown) => { list.push(item); return { dispose: async () => { const i = list.indexOf(item); if (i >= 0) list.splice(i, 1) } } }
   const rebuild = () => { tools.clear(); for (const transform of transforms) transform({ add: (tool: Tool) => tools.set(tool.name, tool) }) }
   const ctx = {
-    options: { dataDirectory: dir, ...options },
+    options: { dataDirectory: dir, toolsDirectory: TOOLS_DIR, ...options },
     session: { get: async ({ sessionID }: { sessionID: string }) => ({ parentID: sessionID === "child" ? "root" : undefined }), hook: async () => ({ dispose: async () => {} }) },
     permission: {
       hook: async (_: string, callback: any) => registration(hooks.evaluate, callback),
@@ -90,15 +95,21 @@ async function host(options: Record<string, unknown> = {}, reply: "approve" | "r
     return JSON.parse(event.result.content)
   }
 
-  /** Runs a command through the native shell tool path: execute.before, shell.create.before, a real sh, execute.after. */
-  const shell = async (command: string, agent = "build", sessionID = "child") => {
+  /**
+   * Runs a command through the native shell tool path: execute.before, shell.create.before, a real sh, execute.after.
+   * Like OpenCode, the hook gets the shell's whole environment (`path` replaces the server's PATH); `env` in the result
+   * lists only what the plugin changed.
+   */
+  const shell = async (command: string, agent = "build", sessionID = "child", path = process.env.PATH ?? "") => {
     const ctxt = context(agent, sessionID)
     const input = { command, description: "test" }
     for (const hook of hooks.before) await hook({ tool: "shell", ...ctxt, input })
-    const create = { command, cwd: dir, timeout: 60_000, shell: "/bin/sh", env: {} as Record<string, string | undefined> }
+    const base = { ...process.env, PATH: path } as Record<string, string | undefined>
+    const create = { command, cwd: dir, timeout: 60_000, shell: "/bin/sh", env: { ...base } }
     for (const hook of hooks.shell) await hook(create)
+    const changed = Object.fromEntries(Object.entries(create.env).filter(([key, value]) => base[key] !== value)) as Record<string, string | undefined>
     const { exit, output } = await new Promise<{ exit: number; output: string }>((resolve, reject) => {
-      const child = spawn("/bin/sh", ["-c", command], { cwd: tmpdir(), env: { ...process.env, ...create.env } as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"] })
+      const child = spawn("/bin/sh", ["-c", command], { cwd: tmpdir(), env: create.env as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"] })
       let output = ""
       child.stdout.on("data", chunk => { output += chunk }); child.stderr.on("data", chunk => { output += chunk })
       child.on("error", reject)
@@ -109,7 +120,7 @@ async function host(options: Record<string, unknown> = {}, reply: "approve" | "r
       tool: "shell", id: ctxt.id, input, status: "completed",
       result: { output: { exitCode: exit, wallTimeSeconds: 0.01, output }, content: [{ type: "text", text: output }], metadata: { status: "completed", truncated: false, exit } },
     })
-    return { exit, text: event.result.content[0].text as string, env: create.env }
+    return { exit, text: event.result.content[0].text as string, env: changed }
   }
 
   const vault = () => Vault.open({ dir, plugin: PLUGIN_ID })
@@ -240,6 +251,36 @@ test("ssh from the native shell works with a passphrase-protected key", async ()
   assert.equal(result.text.trim().split("\n").pop()!.trim(), `connected-as-${sshd.user}`)
   assert.ok(result.env.SSH_ASKPASS && result.env.SSH_ASKPASS_REQUIRE === "force")
   assert.doesNotMatch(await readFile(result.env.OCM_SSH_CONFIG!, "utf8").catch(() => ""), new RegExp(sshd.passphrase), "config never holds secrets")
+})
+
+test("ssh commands run the plugin's own ssh, scp, sftp and rsync; other commands keep their PATH", async () => {
+  const h = await host()
+  await h.call("machine_upsert", { id: "box", ssh: sshMachine(h.dir) })
+  await (await h.vault()).set("box", "key-passphrase", sshd.passphrase)
+  const shims = join(await tools().root(), "shims")
+  const rsync = (await tools().bin("rsync"))!
+  const file = join(h.dir, "payload.txt")
+  await writeFile(file, "payload-1\n")
+  // A shell whose PATH has only the OS folders: no developer tools at all. The remote rsync is the plugin's too.
+  const bare = "/usr/bin:/bin"
+  const own = await h.shell([
+    "command -v ssh scp sftp rsync", "ssh -V 2>&1", 'ssh -F "$OCM_SSH_CONFIG" box "echo connected"',
+    `scp -q -F "$OCM_SSH_CONFIG" '${file}' box:'${join(sshd.home, "via-scp.txt")}'`,
+    `rsync -q -e "ssh -F '$OCM_SSH_CONFIG'" --rsync-path='${rsync}' '${file}' box:'${join(sshd.home, "via-rsync.txt")}'`,
+    `grep -m1 '^IgnoreUnknown' "$OCM_SSH_CONFIG"`,
+  ].join(" && "), "build", "child", bare)
+  assert.equal(own.exit, 0, own.text)
+  assert.deepEqual(own.text.split("\n").slice(0, 4), ["ssh", "scp", "sftp", "rsync"].map(name => join(shims, name)))
+  assert.match(own.text, /^OpenSSH_10\./m, "conda-forge's OpenSSH")
+  assert.match(own.text, /^connected\r?$/m)
+  assert.match(own.text, /^IgnoreUnknown UseKeychain$/m, "Apple-only options in a machine's settings do not break the plugin's ssh")
+  assert.equal(await readFile(join(sshd.home, "via-scp.txt"), "utf8"), "payload-1\n")
+  assert.equal(await readFile(join(sshd.home, "via-rsync.txt"), "utf8"), "payload-1\n")
+  assert.equal(own.env.PATH, `${shims}:${bare}`)
+  // Commands that do not use the plugin's config are plain OpenCode: their PATH is not touched.
+  const other = await h.shell('echo "$PATH"', "build", "child", bare)
+  assert.deepEqual(other.env, {})
+  assert.equal(other.text.trim(), bare)
 })
 
 test("env vars can be passed to a remote machine", async () => {

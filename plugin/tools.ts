@@ -6,7 +6,7 @@ import { inventory, USAGE } from "./inventory.js"
 import { SSH_CONFIG_VAR } from "./references.js"
 import type { Caller, MachineService } from "./service.js"
 import { RunDir } from "./rundir.js"
-import { renderHost, runSsh, unreachableHint, validateConfig } from "./sshconfig.js"
+import { configHeader, renderHost, runSsh, unreachableHint, validateConfig } from "./sshconfig.js"
 
 export const TOOL_NAMES = [
   "machine_list", "machine_get", "machine_upsert", "machine_remove", "machine_env_set", "machine_env_remove",
@@ -92,8 +92,11 @@ export function createTools(service: MachineService): ToolDefinition[] {
       if (!supply.env[SSH_CONFIG_VAR] || supply.notes.some(note => note.includes("not granted") || note.includes("denied"))) {
         return { ok: false as const, error: supply.notes.join(" ") || "ssh is not available for this machine" }
       }
+      // The plugin's own ssh (and on PATH for a ProxyJump's nested ssh), like a shell command it supplies.
+      const ssh = await service.tools.binWhenReady("ssh", 5 * 60_000)
+      const path = [...supply.path ?? [], process.env.PATH ?? ""].filter(Boolean).join(":")
       const result = await runSsh(["-F", supply.env[SSH_CONFIG_VAR]!, "-o", "ConnectTimeout=15", "-o", "BatchMode=no", id, remote], {
-        env: { ...process.env, ...supply.env }, timeoutMs: 45_000,
+        ...(ssh && { ssh }), env: { ...process.env, ...supply.env, PATH: path }, timeoutMs: 45_000,
       })
       const redact = (text: string) => service.redactor.redact(text.trim())
       return { ok: result.code === 0, code: result.code, stdout: redact(result.stdout), stderr: redact(result.stderr), notes: supply.notes }
@@ -165,7 +168,8 @@ export function createTools(service: MachineService): ToolDefinition[] {
           const others = new Map((await service.store.list()).filter(machine => machine.id !== id).map(machine => [machine.id, machine] as const))
           others.set(candidate.id, candidate)
           const block = renderHost(candidate, others, { keysDir: "/keys", policy: () => ({ ssh: true, x11: true, agentForward: true }) })
-          await validateConfig(block ?? "", [candidate.id])
+          // Checked by the ssh the commands will use (the plugin's own, once installed), with the header they get.
+          await validateConfig(`${configHeader([candidate])}\n${block ?? ""}`, [candidate.id], await service.tools.bin("ssh"))
         }
         const saved = await service.store.put(candidate, existing && target !== id ? id : undefined)
         if (existing && target !== id) {
@@ -315,7 +319,9 @@ export function createTools(service: MachineService): ToolDefinition[] {
         const scratch = await RunDir.create(service.runBase)
         let privateKey: string, publicKey: string
         try {
-          const result = await run("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", `oc-machine:${machine.id}`, "-f", scratch.file("key")])
+          // The plugin's own ssh-keygen (waits for its tools if they are still being installed).
+          const keygen = (await service.tools.binWhenReady("ssh-keygen", 5 * 60_000)) ?? "ssh-keygen"
+          const result = await run(keygen, ["-q", "-t", "ed25519", "-N", "", "-C", `oc-machine:${machine.id}`, "-f", scratch.file("key")])
           if (result.code !== 0) throw new Error(`ssh-keygen failed: ${result.stderr.trim()}`)
           privateKey = await readFile(scratch.file("key"), "utf8")
           publicKey = (await readFile(scratch.file("key.pub"), "utf8")).trim()

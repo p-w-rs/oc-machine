@@ -10,7 +10,8 @@ generated keys, jump hosts, forwarding), sudo, permissions, masking, the
 Review-pane / Settings GUI, encrypted export/import and the installer work.
 
 Tested on macOS (Apple Silicon) with OpenCode 2.4.2 (CLI and Desktop): full test
-suite, real-CLI smoke test, install. Earlier releases were also tested on Ubuntu
+suite (including commands in a shell with no developer tools on its PATH), real-CLI
+smoke test with the plugin's own ssh, install. Earlier releases were also tested on Ubuntu
 24.04 arm64 (install / rollback / uninstall, a bundle exported on macOS imported
 on Linux). Linux x86-64 and the Linux Desktop app are not tested.
 
@@ -54,7 +55,7 @@ The agent then just writes normal shell commands:
 | In the command | Supplied for that command only |
 |---|---|
 | `$HF_TOKEN` (any defined env var) | its value |
-| `ssh -F "$OCM_SSH_CONFIG" gpu-2 …` (also scp, rsync `-e`, sftp) | a per-command ssh config with keys, jump hosts and allowed forwarding, plus answers for password / passphrase prompts |
+| `ssh -F "$OCM_SSH_CONFIG" gpu-2 …` (also scp, rsync `-e`, sftp) | the plugin's own ssh, scp, sftp and rsync, and a per-command ssh config with keys, jump hosts and allowed forwarding, plus answers for password / passphrase prompts |
 | `ssh -F "$OCM_SSH_CONFIG" gpu-2 "HF_TOKEN=$HF_TOKEN python x.py"` | a variable used on a remote machine |
 | `printf '%s\n' "$OCM_SUDO_PASSWORD" \| ssh -F "$OCM_SSH_CONFIG" gpu-2 "sudo -S -p '' cmd"` | remote sudo password |
 | `sudo -A cmd` | local sudo password (`SUDO_ASKPASS`) |
@@ -64,8 +65,8 @@ The agent then just writes normal shell commands:
 - **`ssh.routes`**: preferred addresses tried in order before `ssh.host`, e.g. a home server reached directly on
   the home LAN and through a router port forward everywhere else:
   `{ host: "ssh.example.org", port: 49222, routes: [{ host: "192.168.0.80", network: "192.168.0.0/24" }] }`.
-  A route is used when its address answers within one second (and, with `network`, only while this computer is on
-  that network; needs OpenSSH 9.4+). All routes share one known-hosts entry, so a different machine answering on a
+  A route is used when its address answers within one second, checked with the plugin's own `socat` (and, with
+  `network`, only while this computer is on that network). All routes share one known-hosts entry, so a different machine answering on a
   route is still rejected.
 - **`ssh.reachability`**: where a private machine can be reached from, e.g. "office Wi-Fi or work VPN". It shows in
   the inventory, and when ssh cannot reach the machine the agent is told to ask you to connect instead of
@@ -76,6 +77,23 @@ A command that references none of these runs exactly as in plain OpenCode.
 A value that is denied or declined is simply not supplied; the command still
 runs and its result gets a one-line `[oc-machine]` note saying why. Secret
 values are masked in the output of commands they were supplied to.
+
+## Its own tools
+
+oc-machine brings its own `ssh`, `scp`, `sftp`, `rsync`, `ssh-keygen` and `socat`:
+conda-forge packages installed with Pixi into `~/.local/share/oc-machine/tools`
+(about 50 MB, once per version). `pixi run --locked install` sets them up, and the
+plugin repairs them when OpenCode loads it. Commands that use `$OCM_SSH_CONFIG` run
+with these tools first on their PATH, and the plugin's own connections, key
+generation and config checks use them too, so machines work the same on every
+computer, even one without OpenSSH or rsync. The remote end of `rsync` is still the
+rsync installed on the remote machine. Everything else stays plain OpenCode with
+whatever your system has. If the tools are not installed yet (for example, the
+install ran offline), those commands use your system's ssh, with a note, while the
+plugin installs them. The generated config starts with `IgnoreUnknown UseKeychain`,
+so an Apple-only option in a machine's `ssh.options` does not stop OpenSSH.
+Nothing is installed system-wide, and old versions of the tools are removed
+automatically.
 
 ## What it never changes
 
@@ -145,11 +163,11 @@ override, then the agent's row, then `*`, then the default.
 Requires the current [OpenCode](https://opencode.ai) (2.4.2; CLI or Desktop) and [Pixi](https://pixi.sh); macOS or Linux.
 
 ```sh
-git clone https://github.com/p-w-rs/oc-machine.git && cd oc-machine
-pixi run --locked install          # runs the tests, then installs a verified snapshot into your OpenCode config
+pixi exec git clone https://github.com/p-w-rs/oc-machine.git && cd oc-machine   # git from conda-forge
+pixi run --locked install          # runs the tests, sets up its own tools, then installs a verified snapshot
 ```
 
-Restart OpenCode (or `/reload`). Then open **Settings → Machines** (or `/machines` in a session).
+OpenCode picks up the change by itself (or use `/reload`). Then open **Settings → Machines** (or `/machines` in a session).
 Agents can also set things up for you when you ask.
 
 ```sh
@@ -158,13 +176,14 @@ pixi run --locked rollback         # back to the previous snapshot
 pixi run --locked uninstall        # removes only this plugin's entry; your data stays
 ```
 
-Updating: `git pull && pixi run --locked install`. Your accounts, sign-ins and permissions live in
+Updating: `pixi exec git pull && pixi run --locked install`. Your accounts, sign-ins and permissions live in
 `~/.local/share/oc-machine` and survive updates; move them between computers with **Export** / **Import** in the view.
 
 ## Development
 
 ```sh
-pixi run --locked test         # typecheck + tests (pinned OpenSSH; a throwaway sshd on 127.0.0.1)
+pixi run --locked test         # typecheck + tests (pinned OpenSSH; a throwaway sshd on 127.0.0.1);
+                               # installs the plugin's own tools once into .local/test-tools
 pixi run --locked smoke-host   # real OpenCode CLI (pinned in the script), isolated home, scripted model, throwaway sshd
 pixi run --locked doctor
 pixi run --locked install-dev  # point your OpenCode config at this checkout

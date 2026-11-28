@@ -1,7 +1,13 @@
-import { test } from "node:test"
+import { before, test } from "node:test"
 import assert from "node:assert/strict"
+import { fileURLToPath } from "node:url"
+import { ToolEnv } from "oc-secure-kit"
 import { normalizeMachine, type Machine } from "./model.js"
-import { renderConfig, validateConfig, type SshPolicy } from "./sshconfig.js"
+import { configHeader, probeCommand, renderConfig, validateConfig, type SshPolicy } from "./sshconfig.js"
+
+/** The plugin's own tools (shared with the other test files; installed once per tools version). */
+const tools = new ToolEnv({ plugin: "oc-machine", manifestDir: fileURLToPath(new URL("../tools/", import.meta.url)), dir: fileURLToPath(new URL("../.local/test-tools/", import.meta.url)) })
+before(async () => { await tools.ensure() })
 
 const open: SshPolicy = { ssh: true, x11: true, agentForward: true }
 const machines: Machine[] = [
@@ -91,4 +97,36 @@ test("routes: preferred addresses tried first with a 1 s probe, optional network
   server.close()
   assert.equal(live.get("near")!.get("hostname")![0], "127.0.0.1")
   assert.equal(live.get("near")!.get("port")![0], String(port))
+})
+
+test("the route probe uses the plugin's own socat: IPv6 in brackets, % doubled for ssh, an odd path falls back to nc", () => {
+  assert.equal(probeCommand("192.0.2.1", 22, "/t/bin/socat"), "'/t/bin/socat' -u OPEN:/dev/null TCP:192.0.2.1:22,connect-timeout=1 >/dev/null 2>&1")
+  assert.match(probeCommand("fe80::1%en0", 2222, "/t/bin/socat"), /TCP:\[fe80::1%%en0\]:2222,connect-timeout=1 /)
+  assert.match(probeCommand("[2001:db8::1]", 22, "/t/bin/socat"), /TCP:\[2001:db8::1\]:22,/)
+  assert.match(probeCommand("192.0.2.1", 22, "/odd'dir/socat"), /^if command -v nc/)
+  assert.match(probeCommand("192.0.2.1", 22), /^if command -v nc/)
+})
+
+test("with the plugin's own ssh and socat: a route that answers wins, a closed one falls back; UseKeychain is ignored", async () => {
+  const [ssh, socat] = [await tools.bin("ssh"), await tools.bin("socat")]
+  assert.ok(ssh && socat)
+  const net = await import("node:net")
+  const server = net.createServer().listen(0, "127.0.0.1")
+  await new Promise(resolve => server.once("listening", resolve))
+  const port = (server.address() as { port: number }).port
+  const machines = [
+    normalizeMachine({ id: "near", ssh: { host: "far.example.org", auth: "agent", routes: [{ host: "127.0.0.1", port }], options: { UseKeychain: "yes", AddKeysToAgent: "yes" } } }),
+    normalizeMachine({ id: "closed", ssh: { host: "far.example.org", auth: "agent", routes: [{ host: "127.0.0.1", port: 1 }] } }),
+  ]
+  const text = renderConfig(machines, { keysDir: "/k", policy: () => open, socat })
+  assert.match(text, /^IgnoreUnknown UseKeychain$/m)
+  const resolved = await validateConfig(text, ["near", "closed"], ssh)
+  server.close()
+  assert.equal(resolved.get("near")!.get("hostname")![0], "127.0.0.1")
+  assert.equal(resolved.get("near")!.get("port")![0], String(port))
+  assert.equal(resolved.get("closed")!.get("hostname")![0], "far.example.org")
+  // Without the header the same ssh rejects the Apple-only option.
+  await assert.rejects(validateConfig(text.replace(/^IgnoreUnknown .*$/m, ""), ["near"], ssh), /UseKeychain|Bad configuration option/)
+  // A machine's own IgnoreUnknown patterns join the header.
+  assert.equal(configHeader([normalizeMachine({ id: "m", ssh: { host: "h", options: { IgnoreUnknown: "GSSAPIKexAlgorithms, Foo" } } })]), "IgnoreUnknown UseKeychain,GSSAPIKexAlgorithms,Foo")
 })

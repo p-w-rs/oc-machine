@@ -1,13 +1,13 @@
 [workspace]
 name = "oc-machine"
-version = "1.0.9"
+version = "1.0.10"
 description = "Machines for OpenCode: SSH config, sudo, env vars and a per-agent permission table"
 channels = ["conda-forge"]
 platforms = ["osx-arm64", "osx-64", "linux-64", "linux-aarch64"]
 
 [dependencies]
 nodejs = "24.*"
-# Pinned OpenSSH for tests (`ssh -G` config validation, ssh-keygen). At runtime the plugin prefers the system ssh.
+# OpenSSH for the tests (`ssh -G` config validation, ssh-keygen). At runtime the plugin uses its own tools (tools/pixi.toml).
 openssh = "*"
 
 [tasks]

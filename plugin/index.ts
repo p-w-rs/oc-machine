@@ -17,6 +17,8 @@ export interface MachineOptions {
   readonly redactAllTools?: boolean
   /** Deny native file tools inside the data directory. Off by default: it changes native permissions. */
   readonly guardDataDirectory?: boolean
+  /** Absolute path for the plugin's own ssh, scp, sftp, rsync and socat; default `<dataDirectory>/tools`. */
+  readonly toolsDirectory?: string
 }
 
 export function parseOptions(raw: unknown): MachineOptions {
@@ -26,8 +28,10 @@ export function parseOptions(raw: unknown): MachineOptions {
     return options[name] === true
   }
   if (options.dataDirectory !== undefined && typeof options.dataDirectory !== "string") throw new Error(`${PLUGIN_ID}: dataDirectory must be a string`)
+  if (options.toolsDirectory !== undefined && (typeof options.toolsDirectory !== "string" || !options.toolsDirectory.startsWith("/"))) throw new Error(`${PLUGIN_ID}: toolsDirectory must be an absolute path`)
   return {
     ...(options.dataDirectory !== undefined && { dataDirectory: options.dataDirectory as string }),
+    ...(options.toolsDirectory !== undefined && { toolsDirectory: options.toolsDirectory as string }),
     redactAllTools: flag("redactAllTools"),
     guardDataDirectory: flag("guardDataDirectory"),
   }
@@ -64,7 +68,9 @@ export function createPlugin(): Plugin.Plugin {
       const cleanup = async () => { await Promise.allSettled(registrations.splice(0).reverse().map(async item => item.dispose())) }
       try {
         const options = parseOptions(ctx.options)
-        const service = await MachineService.open(pluginDataDir(PLUGIN_ID, options.dataDirectory))
+        const service = await MachineService.open(pluginDataDir(PLUGIN_ID, options.dataDirectory), options.toolsDirectory)
+        // The installer sets up the plugin's own ssh, scp, rsync and socat; this repairs a missing one and removes old versions.
+        void service.tools.ensure().then(() => service.tools.prune()).catch(error => warn("could not install its own ssh, scp and rsync", error))
         const permission = ctx.permission as unknown as PermissionHost
         const root = sessionRoots(async sessionID => (await ctx.session.get({ sessionID: sessionID as never })).parentID ?? undefined)
         const bridge = new PermissionBridge({ plugin: PLUGIN_ID, policy: service.policy, fallback: defaultEffect, root })

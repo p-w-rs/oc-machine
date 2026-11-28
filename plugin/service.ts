@@ -1,5 +1,6 @@
 import { join } from "node:path"
-import { PolicyStore, Redactor, SecretRequests, Vault, type PermissionBridge, type Supply } from "oc-secure-kit"
+import { fileURLToPath } from "node:url"
+import { PolicyStore, Redactor, SecretRequests, ToolEnv, Vault, type PermissionBridge, type Supply } from "oc-secure-kit"
 import { defaultEffect, ENV_VALUE, envEntity, machineSlots, type EnvVar, type Machine } from "./model.js"
 import { analyzeCommand, isEmpty, SSH_CONFIG_VAR, SUDO_PASSWORD_VAR, type References } from "./references.js"
 import { keysDir, RunDir, writeKey, writeSshAskpass, writeSudoAskpass, type AskpassAnswer } from "./rundir.js"
@@ -7,6 +8,8 @@ import { renderConfig } from "./sshconfig.js"
 import { MachineStore } from "./store.js"
 
 export const PLUGIN_ID = "oc-machine"
+/** The plugin's own ssh, scp, sftp, rsync and socat: a locked Pixi environment described in tools/ next to the plugin. */
+const TOOLS_MANIFEST = fileURLToPath(new URL("../tools/", import.meta.url))
 
 /** Who is asking: the calling session and agent, plus the tool call for the native prompt. */
 export interface Caller {
@@ -22,6 +25,8 @@ export class MachineService {
   readonly dir: string
   readonly runBase: string
   readonly redactor = new Redactor()
+  /** The plugin's own ssh, scp, sftp, rsync, ssh-keygen and socat. */
+  readonly tools: ToolEnv
   #bridge?: PermissionBridge
   #redactorStale = false
 
@@ -31,16 +36,18 @@ export class MachineService {
     readonly vault: Vault,
     readonly policy: PolicyStore,
     readonly requests: SecretRequests,
+    toolsDir?: string,
   ) {
     this.dir = dir
     this.runBase = join(dir, "run")
+    this.tools = new ToolEnv({ plugin: PLUGIN_ID, manifestDir: TOOLS_MANIFEST, dir: toolsDir ?? join(dir, "tools") })
   }
 
-  static async open(dir: string): Promise<MachineService> {
+  static async open(dir: string, toolsDir?: string): Promise<MachineService> {
     const [store, vault, policy, requests] = await Promise.all([
       MachineStore.open(dir), Vault.open({ dir, plugin: PLUGIN_ID }), PolicyStore.open(dir), SecretRequests.open(dir),
     ])
-    const service = new MachineService(dir, store, vault, policy, requests)
+    const service = new MachineService(dir, store, vault, policy, requests, toolsDir)
     await service.refreshRedactor()
     vault.onChange(() => { service.#redactorStale = true })
     await RunDir.sweep(service.runBase)
@@ -108,6 +115,7 @@ export class MachineService {
     const env: Record<string, string> = {}
     let secrets = false
     let runDir: RunDir | undefined
+    let path: string[] | undefined
     const metadata = { command: input.command.length > 500 ? `${input.command.slice(0, 500)}…` : input.command }
     const all = new Map(input.machines.map(machine => [machine.id, machine] as const))
     try {
@@ -148,9 +156,15 @@ export class MachineService {
             if (passphrase) { answers.push({ kind: "passphrase", match: machine.identityFile!, value: passphrase }); secrets = true }
           }
         }
+        // The plugin's own ssh, scp, sftp and rsync first on this command's PATH; its socat checks the routes.
+        const shims = await this.tools.shims().catch(() => undefined)
+        const socat = shims ? await this.tools.bin("socat") : undefined
+        if (shims) path = [shims]
+        else notes.push(`${PLUGIN_ID} is still installing its own ssh, scp and rsync (once per version, a few minutes); this command used the ones on this computer, if any.`)
         const config = renderConfig(input.machines, {
           keysDir: keysDir(runDir),
           policy: id => ({ ssh: ssh.has(id), x11: x11.has(id), agentForward: agentForward.has(id) }),
+          ...(socat && { socat }),
         })
         env[SSH_CONFIG_VAR] = await runDir.write("ssh_config", config)
         if (answers.length) {
@@ -181,7 +195,7 @@ export class MachineService {
         }
       }
       if (secrets) await this.syncRedactor()
-      return { env, notes, secrets, ...(runDir && { runDir }) }
+      return { env, notes, secrets, ...(runDir && { runDir }), ...(path && { path }) }
     } catch (error) {
       await runDir?.remove().catch(() => {})
       throw error
