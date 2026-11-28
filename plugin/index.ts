@@ -1,5 +1,5 @@
 import type { Plugin } from "@opencode/plugin"
-import { exitCode, guardDirectories, installRedaction, PermissionBridge, pluginDataDir, SECURE_KIT_VERSION, sessionRoots, ShellSupplier, type PermissionHost } from "oc-secure-kit"
+import { exitCode, guardDirectories, installRedaction, PermissionBridge, pluginDataDir, SECURE_KIT_VERSION, sessionRoots, maskModelRequests, ShellSupplier, watchShells, type PermissionHost } from "oc-secure-kit"
 import { createAdmin } from "./admin.js"
 import { defaultEffect, type Machine } from "./model.js"
 import { MachinesRpc } from "./rpc.js"
@@ -106,6 +106,10 @@ export function createPlugin(): Plugin.Plugin {
         registrations.push(await ctx.tool.hook("execute.before", event => shell.before(event)))
         registrations.push(await ctx.shell.hook("create.before", event => shell.create(event)))
         registrations.push(await ctx.tool.hook("execute.after", event => shell.after(event as never)))
+        // Commands moved to the background keep their files (ssh config, keys) until they exit.
+        registrations.push(watchShells(ctx.event as never, shell, warn))
+        // Their output comes back to the model as a message, which no tool hook sees: mask secrets there too.
+        registrations.push(await maskModelRequests(ctx.session as never, shell, warn))
         if (options.redactAllTools) {
           registrations.push(await ctx.tool.hook("execute.after", async () => { await service.syncRedactor().catch(() => {}) }))
         }

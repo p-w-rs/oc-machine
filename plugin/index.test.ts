@@ -43,7 +43,7 @@ async function host(options: Record<string, unknown> = {}, reply: "approve" | "r
   const rebuild = () => { tools.clear(); for (const transform of transforms) transform({ add: (tool: Tool) => tools.set(tool.name, tool) }) }
   const ctx = {
     options: { dataDirectory: dir, ...options },
-    session: { get: async ({ sessionID }: { sessionID: string }) => ({ parentID: sessionID === "child" ? "root" : undefined }) },
+    session: { get: async ({ sessionID }: { sessionID: string }) => ({ parentID: sessionID === "child" ? "root" : undefined }), hook: async () => ({ dispose: async () => {} }) },
     permission: {
       hook: async (_: string, callback: any) => registration(hooks.evaluate, callback),
       assert: async (input: any) => {
