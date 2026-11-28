@@ -12,13 +12,13 @@ import { fileURLToPath } from "node:url"
 import { PolicyStore, Vault } from "oc-secure-kit"
 import { startSshd } from "../plugin/testsshd.ts"
 
-const OPENCODE_VERSION = "2.2.6"
+const OPENCODE_VERSION = "2.4.2"
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const cliPackage = `@opencode/cli-${process.platform}-${process.arch}`
-const hostDir = path.join(root, ".local", "host")
+const hostDir = path.join(root, ".local", `host-${OPENCODE_VERSION}`)
 const binary = path.join(hostDir, "node_modules", cliPackage, "bin", "opencode")
 try { await access(binary) } catch {
-  console.log(`Installing ${cliPackage}@${OPENCODE_VERSION} into .local/host ...`)
+  console.log(`Installing ${cliPackage}@${OPENCODE_VERSION} into .local/host-${OPENCODE_VERSION} ...`)
   await mkdir(hostDir, { recursive: true })
   const result = spawnSync("npm", ["install", "--no-save", "--no-package-lock", "--ignore-scripts", "--prefix", hostDir, "--cache", path.join(root, ".local", "npm-cache"), `${cliPackage}@${OPENCODE_VERSION}`], { stdio: "inherit" })
   if (result.status !== 0) throw new Error(`Could not install ${cliPackage}@${OPENCODE_VERSION}`)

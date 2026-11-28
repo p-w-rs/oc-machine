@@ -31,7 +31,7 @@ after(async () => {
 type Effect = "allow" | "ask" | "deny"
 type Tool = { name: string; description: string; execute: (input: unknown, context: unknown) => Promise<{ content: string }> }
 
-/** A minimal OpenCode 2.2.6 host: permission evaluation, tool registry with reload, tool and shell hooks. */
+/** A minimal OpenCode host: permission evaluation, tool registry with reload, tool and shell hooks. */
 async function host(options: Record<string, unknown> = {}, reply: "approve" | "reject" | "reject-silent" = "approve") {
   const dir = await mkdtemp(join(tmpdir(), "oc-machine-"))
   dirs.push(dir)
@@ -104,9 +104,10 @@ async function host(options: Record<string, unknown> = {}, reply: "approve" | "r
       child.on("error", reject)
       child.on("close", code => resolve({ exit: code ?? -1, output }))
     })
+    // The result as OpenCode 2.4.2 reports a finished command (captured with a real host).
     const event = await finish({
       tool: "shell", id: ctxt.id, input, status: "completed",
-      result: { output: { exit, truncated: false, output, status: "completed" }, content: [{ type: "text", text: output }], metadata: { exit } },
+      result: { output: { exitCode: exit, wallTimeSeconds: 0.01, output }, content: [{ type: "text", text: output }], metadata: { status: "completed", truncated: false, exit } },
     })
     return { exit, text: event.result.content[0].text as string, env: create.env }
   }
@@ -260,11 +261,15 @@ test("ssh denied for a machine leaves it out of the command's config", async () 
   assert.match(result.text, /box: ssh denied by the Machines permission table/)
 })
 
-test("a plain ssh to a configured machine that fails gets a usage tip", async () => {
+test("a plain ssh to a configured machine that fails gets a usage tip; one that works does not", async () => {
   const h = await host()
   await h.call("machine_upsert", { id: "box-xyz", ssh: { host: "127.0.0.1", port: 1 } })
   const result = await h.shell("ssh -o BatchMode=yes -o ConnectTimeout=2 box-xyz true")
   assert.match(result.text, /\[oc-machine\] box-xyz is an oc-machine host: use ssh -F "\$OCM_SSH_CONFIG" box-xyz/)
+  // 1.0.7 on OpenCode 2.4 read the exit code from a field that no longer exists and added the tip to every such command.
+  const fine = await h.shell("ssh -V 2>/dev/null; echo box-xyz")
+  assert.equal(fine.exit, 0)
+  assert.equal(fine.text, "box-xyz\n", "an ssh command that worked gets no tip")
 })
 
 test("machine_test and machine_ssh_keygen install a dedicated key and switch to it", async () => {
