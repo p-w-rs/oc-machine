@@ -91,7 +91,10 @@ rsync installed on the remote machine. Everything else stays plain OpenCode with
 whatever your system has. If the tools are not installed yet (for example, the
 install ran offline), those commands use your system's ssh, with a note, while the
 plugin installs them. The generated config starts with `IgnoreUnknown UseKeychain`,
-so an Apple-only option in a machine's `ssh.options` does not stop OpenSSH.
+so an Apple-only option in a machine's `ssh.options` does not stop OpenSSH. For X11
+forwarding, ssh uses your X server's own `xauth` (XQuartz on macOS), through a small
+wrapper that finds the cookie of XQuartz's display, which only Apple's ssh could
+look up before.
 Nothing is installed system-wide, and old versions of the tools are removed
 automatically.
 

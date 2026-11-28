@@ -19,6 +19,35 @@ export interface RenderOptions {
   readonly localNetwork?: boolean
   /** The plugin's own socat, for the route probe (otherwise nc or bash /dev/tcp from the system). */
   readonly socat?: string
+  /** An xauth wrapper (see xauthWrapper) for machines with X11 forwarding allowed. */
+  readonly xauth?: string
+}
+
+/** Where X servers install xauth: XQuartz (also reached as /usr/X11R6), Linux distributions, Homebrew, MacPorts. */
+export const XAUTH_CANDIDATES = ["/usr/X11R6/bin/xauth", "/opt/X11/bin/xauth", "/usr/bin/xauth", "/usr/local/bin/xauth", "/opt/homebrew/bin/xauth", "/opt/local/bin/xauth"]
+
+/**
+ * xauth is part of the user's X server, so ssh uses that one. The plugin's ssh looks up the cookie for a macOS launchd
+ * display (`/private/tmp/com.apple.launchd…/org.xquartz:0`) by that path, which XQuartz never stores (only Apple's ssh
+ * translates it), and then forwards with a made-up cookie and a warning. The wrapper asks for `unix:0` instead.
+ */
+export function xauthWrapper(candidates: readonly string[] = XAUTH_CANDIDATES): string {
+  return [
+    "#!/bin/sh",
+    "# oc-machine: the X server's own xauth; a macOS launchd display is looked up as unix:N.",
+    "xauth=",
+    `for candidate in ${candidates.map(path => `'${path.replace(/'/g, `'\\''`)}'`).join(" ")}; do`,
+    '  if [ -x "$candidate" ]; then xauth=$candidate; break; fi',
+    "done",
+    '[ -n "$xauth" ] || xauth=$(command -v xauth) || exit 1',
+    'if [ "$#" -eq 2 ] && [ "$1" = list ]; then',
+    '  case "$2" in',
+    '    /*:[0-9]*) exec "$xauth" list "unix:${2##*:}" ;;',
+    "  esac",
+    "fi",
+    'exec "$xauth" "$@"',
+    "",
+  ].join("\n")
 }
 
 /**
@@ -97,6 +126,7 @@ export function renderHost(machine: Machine, all: ReadonlyMap<string, Machine>, 
   }
   set("ForwardX11", ssh.forwardX11 && policy.x11 ? "yes" : ssh.forwardX11 !== undefined || !policy.x11 ? "no" : undefined)
   if (ssh.forwardX11 && policy.x11 && ssh.forwardX11Trusted !== undefined) set("ForwardX11Trusted", ssh.forwardX11Trusted ? "yes" : "no")
+  if (ssh.forwardX11 && policy.x11 && options.xauth && !custom.has("xauthlocation")) set("XAuthLocation", options.xauth)
   set("ForwardAgent", ssh.forwardAgent && policy.agentForward ? "yes" : ssh.forwardAgent !== undefined || !policy.agentForward ? "no" : undefined)
   for (const forward of ssh.localForwards ?? []) lines.push(`  LocalForward ${forward.replace(/:(?=[^:]+:\d+$)/, " ")}`)
   for (const forward of ssh.remoteForwards ?? []) lines.push(`  RemoteForward ${forward.replace(/:(?=[^:]+:\d+$)/, " ")}`)

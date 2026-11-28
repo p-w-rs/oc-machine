@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { ToolEnv } from "oc-secure-kit"
 import { normalizeMachine, type Machine } from "./model.js"
-import { configHeader, probeCommand, renderConfig, validateConfig, type SshPolicy } from "./sshconfig.js"
+import { configHeader, probeCommand, renderConfig, validateConfig, xauthWrapper, type SshPolicy } from "./sshconfig.js"
 
 /** The plugin's own tools (shared with the other test files; installed once per tools version). */
 const tools = new ToolEnv({ plugin: "oc-machine", manifestDir: fileURLToPath(new URL("../tools/", import.meta.url)), dir: fileURLToPath(new URL("../.local/test-tools/", import.meta.url)) })
@@ -97,6 +97,41 @@ test("routes: preferred addresses tried first with a 1 s probe, optional network
   server.close()
   assert.equal(live.get("near")!.get("hostname")![0], "127.0.0.1")
   assert.equal(live.get("near")!.get("port")![0], String(port))
+})
+
+test("X11: the X server's own xauth through a wrapper; a macOS launchd display is looked up as unix:N", async () => {
+  const { mkdtemp, writeFile, chmod, rm } = await import("node:fs/promises")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const { execFileSync } = await import("node:child_process")
+  const dir = await mkdtemp(join(tmpdir(), "oc-machine-xauth-"))
+  try {
+    // A fake xauth that prints its arguments; the first candidate is missing, the second is used.
+    const fake = join(dir, "xauth")
+    await writeFile(fake, '#!/bin/sh\necho "xauth:$*"\n')
+    await chmod(fake, 0o755)
+    const wrapper = join(dir, "wrapper")
+    await writeFile(wrapper, xauthWrapper([join(dir, "missing"), fake]))
+    await chmod(wrapper, 0o700)
+    const run = (...args: string[]) => execFileSync(wrapper, args, { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } }).trim()
+    assert.equal(run("list", "/private/tmp/com.apple.launchd.abc/org.xquartz:0"), "xauth:list unix:0")
+    assert.equal(run("list", "/private/tmp/com.apple.launchd.abc/org.xquartz:1"), "xauth:list unix:1")
+    // Everything else passes through unchanged: other displays, and the untrusted generate/list with a file.
+    assert.equal(run("list", ":0"), "xauth:list :0")
+    assert.equal(run("list", "localhost:10.0"), "xauth:list localhost:10.0")
+    assert.equal(run("-f", "/t/xauthfile", "list", "/private/tmp/x/org.xquartz:0"), "xauth:-f /t/xauthfile list /private/tmp/x/org.xquartz:0")
+    assert.equal(run("-f", "/t/f", "generate", "/private/tmp/x/org.xquartz:0", "MIT-MAGIC-COOKIE-1", "untrusted"), "xauth:-f /t/f generate /private/tmp/x/org.xquartz:0 MIT-MAGIC-COOKIE-1 untrusted")
+  } finally { await rm(dir, { recursive: true, force: true }) }
+  // The config names it only for machines with X11 forwarding allowed, and never over the user's own XAuthLocation.
+  const x11 = normalizeMachine({ id: "x", ssh: { host: "x.example.org", auth: "agent", forwardX11: true } })
+  const own = normalizeMachine({ id: "own", ssh: { host: "o.example.org", auth: "agent", forwardX11: true, options: { XAuthLocation: "/my/xauth" } } })
+  const text = renderConfig([x11, own, machines[2]!], { keysDir: "/k", policy: () => open, xauth: "/run/xauth" })
+  assert.match(text, /Host x\n(?:  .*\n)*  XAuthLocation \/run\/xauth\n/)
+  assert.doesNotMatch(text, /XAuthLocation \/run\/xauth[\s\S]*XAuthLocation \/run\/xauth/, "only once, for x")
+  assert.match(text, /XAuthLocation \/my\/xauth/)
+  assert.doesNotMatch(renderConfig([x11], { keysDir: "/k", policy: () => ({ ...open, x11: false }), xauth: "/run/xauth" }), /XAuthLocation/)
+  const resolved = await validateConfig(text, ["x"], (await tools.bin("ssh"))!)
+  assert.deepEqual(resolved.get("x")!.get("xauthlocation"), ["/run/xauth"])
 })
 
 test("the route probe uses the plugin's own socat: IPv6 in brackets, % doubled for ssh, an odd path falls back to nc", () => {

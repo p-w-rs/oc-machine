@@ -4,7 +4,7 @@ import { PolicyStore, Redactor, SecretRequests, ToolEnv, Vault, type PermissionB
 import { defaultEffect, ENV_VALUE, envEntity, machineSlots, type EnvVar, type Machine } from "./model.js"
 import { analyzeCommand, isEmpty, SSH_CONFIG_VAR, SUDO_PASSWORD_VAR, type References } from "./references.js"
 import { keysDir, RunDir, writeKey, writeSshAskpass, writeSudoAskpass, type AskpassAnswer } from "./rundir.js"
-import { renderConfig } from "./sshconfig.js"
+import { renderConfig, xauthWrapper } from "./sshconfig.js"
 import { MachineStore } from "./store.js"
 
 export const PLUGIN_ID = "oc-machine"
@@ -161,10 +161,12 @@ export class MachineService {
         const socat = shims ? await this.tools.bin("socat") : undefined
         if (shims) path = [shims]
         else notes.push(`${PLUGIN_ID} is still installing its own ssh, scp and rsync (once per version, a few minutes); this command used the ones on this computer, if any.`)
+        // X11: the X server's own xauth, through a wrapper that finds macOS launchd displays' cookies.
+        const xauth = x11.size ? await runDir.write("xauth", xauthWrapper(), 0o700) : undefined
         const config = renderConfig(input.machines, {
           keysDir: keysDir(runDir),
           policy: id => ({ ssh: ssh.has(id), x11: x11.has(id), agentForward: agentForward.has(id) }),
-          ...(socat && { socat }),
+          ...(socat && { socat }), ...(xauth && { xauth }),
         })
         env[SSH_CONFIG_VAR] = await runDir.write("ssh_config", config)
         if (answers.length) {
