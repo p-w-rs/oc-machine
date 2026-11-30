@@ -115,7 +115,7 @@ async function host(options: Record<string, unknown> = {}, reply: "approve" | "r
       child.on("error", reject)
       child.on("close", code => resolve({ exit: code ?? -1, output }))
     })
-    // The result as OpenCode 2.4.2 reports a finished command (captured with a real host).
+    // The result as OpenCode 2.4.2 and 2.4.3 report a finished command (captured with a real host).
     const event = await finish({
       tool: "shell", id: ctxt.id, input, status: "completed",
       result: { output: { exitCode: exit, wallTimeSeconds: 0.01, output }, content: [{ type: "text", text: output }], metadata: { status: "completed", truncated: false, exit } },

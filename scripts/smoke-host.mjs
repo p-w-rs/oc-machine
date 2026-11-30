@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url"
 import { PolicyStore, ToolEnv, Vault } from "oc-secure-kit"
 import { startSshd } from "../plugin/testsshd.ts"
 
-const OPENCODE_VERSION = "2.4.2"
+const OPENCODE_VERSION = "2.4.3"
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const cliPackage = `@opencode/cli-${process.platform}-${process.arch}`
 const hostDir = path.join(root, ".local", `host-${OPENCODE_VERSION}`)
