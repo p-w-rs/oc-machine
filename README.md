@@ -172,6 +172,12 @@ override, then the agent's row, then `*`, then the default.
 } }] }
 ```
 
+## In the terminal
+
+The OpenCode TUI has the same view: type `/machines` (or pick it in the command palette,
+Ctrl-P). It shows your machines and env vars, their secrets (sudo and ssh passwords, key passphrases, env var values), which machine is this computer, permissions, what agents are waiting for, and export and import. Secrets are typed into a masked field and go straight to the plugin,
+as in the desktop app; the agent only learns that they are set. The desktop app is unchanged.
+
 ## Install
 
 Requires the current [OpenCode](https://opencode.ai) (2.4.3; CLI or Desktop) and [Pixi](https://pixi.sh); macOS or Linux.
