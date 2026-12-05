@@ -3,13 +3,13 @@
 Machines and env vars for OpenCode agents. The plugin tells the agent what
 exists (machines, env vars with descriptions); the agent uses them **from its
 own shell**, and the plugin supplies the values to that one command after a
-permission check. macOS and Linux. Requires the current OpenCode (2.4.3) and Pixi.
+permission check. macOS and Linux. Requires the current OpenCode (2.4.5) and Pixi.
 
 **Status:** machine and env var setup, ssh (agent, key + passphrase, password,
 generated keys, jump hosts, forwarding), sudo, permissions, masking, the
 Review-pane / Settings GUI, encrypted export/import and the installer work.
 
-Tested on macOS (Apple Silicon) with OpenCode 2.4.3 (CLI and Desktop): full test
+Tested on macOS (Apple Silicon) with OpenCode 2.4.5 (CLI and Desktop): full test
 suite (including commands in a shell with no developer tools on its PATH), real-CLI
 smoke test with the plugin's own ssh, install. Earlier releases were also tested on Ubuntu
 24.04 arm64 (install / rollback / uninstall, a bundle exported on macOS imported
@@ -180,7 +180,7 @@ as in the desktop app; the agent only learns that they are set. The desktop app 
 
 ## Install
 
-Requires the current [OpenCode](https://opencode.ai) (2.4.3; CLI or Desktop) and [Pixi](https://pixi.sh); macOS or Linux.
+Requires the current [OpenCode](https://opencode.ai) (2.4.5; CLI or Desktop) and [Pixi](https://pixi.sh); macOS or Linux.
 
 ```sh
 pixi exec git clone https://github.com/p-w-rs/oc-machine.git && cd oc-machine   # git from conda-forge
