@@ -1,7 +1,7 @@
 #:schema ../node_modules/@opencode/plugin-gui/gui-experimental/plugin.schema.json
 id = "oc-machine"
 name = "Machines"
-version = "1.2.1"
+version = "1.2.2"
 contract = "1.22"
 entry = "init.ts"
 description = "The Machines tab of Settings › Accounts: sign-in and what agents may do"
