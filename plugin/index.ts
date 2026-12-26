@@ -127,17 +127,14 @@ export function createPlugin(): Plugin.Plugin {
             .filter(agent => !agent.hidden)
             .map(agent => ({ id: agent.id as string, name: agent.name, mode: agent.mode })),
         })
-        registrations.push(await ctx.rpc.register(MachinesRpc, {
-          state: async input => admin.state(input as never),
-          setCells: async input => admin.setCells(input as never),
-          setSecret: async input => admin.setSecret(input as never),
-          unsetSecret: async input => admin.unsetSecret(input as never),
-          dismissRequest: async input => admin.dismissRequest(input as never),
-          setLocal: async input => admin.setLocal(input as never),
-          exportBundle: async input => admin.exportBundle(input as never),
-          previewImport: async input => admin.previewImport(input as never),
-          applyImport: async input => admin.applyImport(input as never),
-        }))
+        const handlers = Object.fromEntries(Object.keys(MachinesRpc.methods).map(name => [name, async (input: unknown, context?: { error: (type: "failed", message: string, data?: unknown) => unknown }) => {
+          try { return await (admin as unknown as Record<string, (input: never) => Promise<unknown>>)[name]!(input as never) }
+          catch (error) {
+            if (!context?.error) throw error
+            const message = error instanceof Error ? error.message : String(error)
+            return context.error("failed", message, { message }) }
+        }]))
+        registrations.push(await ctx.rpc.register(MachinesRpc, handlers as never))
 
         if (options.guardDataDirectory) registrations.push(await guardDirectories(permission, PLUGIN_ID, [service.dir]))
       } catch (error) {

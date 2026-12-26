@@ -7,7 +7,7 @@ permission check. macOS and Linux. Requires the current OpenCode (2.5.1) and Pix
 
 **Status:** machine and env var setup, ssh (agent, key + passphrase, password,
 generated keys, jump hosts, forwarding), sudo, permissions, masking, the
-Review-pane / Settings GUI, encrypted export/import and the installer work.
+Desktop GUI (the Machines tab of Settings › Accounts), encrypted export/import and the installer work.
 
 Tested on macOS (Apple Silicon) with OpenCode 2.5.1 (CLI and Desktop): full test
 suite (including commands in a shell with no developer tools on its PATH), real-CLI
@@ -15,21 +15,19 @@ smoke test with the plugin's own ssh, install. Earlier releases were also tested
 24.04 arm64 (install / rollback / uninstall, a bundle exported on macOS imported
 on Linux). Linux x86-64 and the Linux Desktop app are not tested.
 
-## The Machines view (you)
+## The Machines tab (you)
 
-Open it with `/machines`, the **+** menu of the side panel, or
-**Settings → Machines**. It shows:
+In the Desktop app: **Settings › Accounts › Machines**. In the terminal: `/machines`. It shows:
 
 - **Requested by the agent** — secrets the agent asked for; **Enter** opens a
   password field. Values go straight to the encrypted vault on the server.
 - **Env vars** and **Machines** — what is configured, which secrets are set,
   and a permission grid per item: rows **Any agent**, agents with their own
-  settings (**All agents** shows every agent), and **This session** (in the
-  Review pane: the current session and its subagents). Each cell is inherit /
-  allow / ask / deny; inherited values are shown faintly as `· allow`.
+  settings (**All agents** shows every agent), folded under **Who may do what** until you
+  open it. Each cell is inherit / allow / ask / deny; inherited values are shown faintly as `· allow`.
 - **This computer** switch per machine (used for `sudo -A`).
 - **Export** — one file with machines, env vars, agent permissions and secrets,
-  encrypted with a passphrase you choose. **Import** previews what would be
+  encrypted with a passphrase you choose and saved in Downloads. **Import** previews what would be
   added, changed or kept, then **merges** (keeps local secrets and permissions
   unless the file brings its own) or **replaces**. Session overrides and the
   "This computer" choice never travel; you pick the latter on import.
@@ -121,7 +119,8 @@ the plugin, it skips its own part and OpenCode carries on.
 ## Adding a machine
 
 1. `machine_upsert` with `auth: "password"` (and `routes` / `reachability` if needed, see above).
-2. You enter the machine's password once as its **sudo** secret (Settings → Machines). It is also used to log in;
+2. You enter the machine's password once as its **sudo** secret (Settings › Accounts › Machines).
+   It is also used to log in;
    set a separate `ssh-password` only if the two differ.
 3. `machine_ssh_keygen` creates a dedicated ed25519 key for OpenCode, installs it with that password, and switches
    the machine to it. The private key stays encrypted in the vault.
@@ -176,7 +175,7 @@ override, then the agent's row, then `*`, then the default.
 
 The OpenCode TUI has the same view: type `/machines` (or pick it in the command palette,
 Ctrl-P). It shows your machines and env vars, their secrets (sudo and ssh passwords, key passphrases, env var values), which machine is this computer, permissions, what agents are waiting for, and export and import. Secrets are typed into a masked field and go straight to the plugin,
-as in the desktop app; the agent only learns that they are set. The desktop app is unchanged.
+as in the desktop app; the agent only learns that they are set.
 
 ## Install
 
@@ -187,7 +186,9 @@ pixi exec git clone https://github.com/p-w-rs/oc-machine.git && cd oc-machine   
 pixi run --locked install          # runs the tests, sets up its own tools, then installs a verified snapshot
 ```
 
-OpenCode picks up the change by itself (or use `/reload`). Then open **Settings → Machines** (or `/machines` in a session).
+OpenCode picks up the change by itself (or use `/reload`).
+Then open **Settings › Accounts › Machines** (or `/machines`
+in a session).
 Agents can also set things up for you when you ask.
 
 ```sh

@@ -99,19 +99,19 @@ test("export on one install, preview and import on another", async () => {
   const exported = await a.admin.exportBundle({ passphrase: PASS })
   assert.match(exported.name, /^oc-machine-\d{4}-\d{2}-\d{2}\.ocbundle$/)
   assert.deepEqual(exported.counts, { machines: 2, env: 2, secrets: 2 })
-  assert.doesNotMatch(exported.content, /hf-exported-value|gpu-password|10\.0\.0\.2/)
+  assert.doesNotMatch(exported.content!, /hf-exported-value|gpu-password|10\.0\.0\.2/)
 
   const b = await setup()
   await b.service.store.put(normalizeMachine({ id: "gpu", ssh: { host: "old.example" } }))
   await b.service.store.put(normalizeMachine({ id: "only-here" }))
-  await assert.rejects(b.admin.previewImport({ content: exported.content, passphrase: "wrong passphrase" }), /Wrong passphrase/)
-  const preview = await b.admin.previewImport({ content: exported.content, passphrase: PASS })
+  await assert.rejects(b.admin.previewImport({ content: exported.content!, passphrase: "wrong passphrase" }), /Wrong passphrase/)
+  const preview = await b.admin.previewImport({ content: exported.content!, passphrase: PASS })
   assert.deepEqual(preview.machines, [
     { id: "gpu", status: "changed" }, { id: "laptop", status: "added" }, { id: "only-here", status: "local-only" },
   ])
   assert.equal(preview.secrets, 2)
 
-  await b.admin.applyImport({ content: exported.content, passphrase: PASS, mode: "merge", localMachine: "only-here" })
+  await b.admin.applyImport({ content: exported.content!, passphrase: PASS, mode: "merge", localMachine: "only-here" })
   const state = await b.admin.state({ sessionID: "root" })
   assert.deepEqual(state.machines.map(machine => [machine.id, machine.local]), [["gpu", false], ["laptop", false], ["only-here", true]])
   assert.equal(await b.service.vault.get("env:HF_TOKEN", "value"), "hf-exported-value", "secrets re-encrypted under the new install's key")
@@ -119,10 +119,10 @@ test("export on one install, preview and import on another", async () => {
   assert.equal(inherited(state, "gpu", "sudo", "build"), "allow", "agent rows travel")
   assert.deepEqual(state.session?.cells, {}, "session overrides never travel")
 
-  await b.admin.applyImport({ content: exported.content, passphrase: PASS, mode: "replace", localMachine: "laptop" })
+  await b.admin.applyImport({ content: exported.content!, passphrase: PASS, mode: "replace", localMachine: "laptop" })
   const replaced = await b.admin.state({})
   assert.deepEqual(replaced.machines.map(machine => [machine.id, machine.local]), [["gpu", false], ["laptop", true]])
-  await assert.rejects(b.admin.applyImport({ content: exported.content, passphrase: PASS, mode: "replace", localMachine: "nope" }), /No machine nope/)
+  await assert.rejects(b.admin.applyImport({ content: exported.content!, passphrase: PASS, mode: "replace", localMachine: "nope" }), /No machine nope/)
 })
 
 test("merge keeps local secrets and permissions unless the bundle brings its own", async () => {
@@ -134,7 +134,7 @@ test("merge keeps local secrets and permissions unless the bundle brings its own
   await b.service.store.put(normalizeMachine({ id: "gpu", ssh: { host: "10.0.0.2", auth: "password" } }))
   await b.service.vault.set("gpu", "ssh-password", "local-password")
   await b.service.policy.setCells([{ entity: "gpu", row: { agent: "plan" }, capability: "ssh", effect: "ask" }])
-  await b.admin.applyImport({ content: exported.content, passphrase: PASS, mode: "merge" })
+  await b.admin.applyImport({ content: exported.content!, passphrase: PASS, mode: "merge" })
   assert.equal((await b.service.store.get("gpu"))?.label, "new label")
   assert.equal(await b.service.vault.get("gpu", "ssh-password"), "local-password")
   assert.equal((await b.service.policy.resolve({ entity: "gpu", capability: "ssh", agent: "plan" })).effect, "ask")

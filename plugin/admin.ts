@@ -1,3 +1,6 @@
+import { readFile as readBundleFile, stat as statBundle, writeFile as writeBundleFile } from "node:fs/promises"
+import { homedir as bundleHome } from "node:os"
+import { isAbsolute as isAbsoluteBundle, join as joinBundle } from "node:path"
 import { createHash } from "node:crypto"
 import { decryptBundle, diffRecords, encryptBundle, type EntityPolicy, type SecretValue } from "oc-secure-kit"
 import {
@@ -127,7 +130,7 @@ export function createAdmin(deps: AdminDeps) {
     return { local: input.id }
   }
 
-  async function exportBundle(input: { passphrase: string }) {
+  async function exportBundle(input: { passphrase: string; save?: boolean }) {
     const { machines, env } = await service.store.exportAll()
     const entities = [...Object.keys(machines), ...Object.keys(env).map(envEntity)]
     const payload: BundlePayload = {
@@ -136,8 +139,11 @@ export function createAdmin(deps: AdminDeps) {
       secrets: (await service.vault.values()).filter(item => entities.includes(item.entity)),
     }
     const content = await encryptBundle({ plugin: PLUGIN_ID, schemaVersion: BUNDLE_VERSION, payload }, input.passphrase, deps.cost ? { cost: deps.cost } : {})
-    return {
-      name: `oc-machine-${new Date().toISOString().slice(0, 10)}.ocbundle`, content,
+    const name = `oc-machine-${new Date().toISOString().slice(0, 10)}.ocbundle`
+    if (input.save) return { name, path: await saveDownload(name, content),
+      counts: { machines: Object.keys(machines).length, env: Object.keys(env).length, secrets: payload.secrets.length },
+    }
+    return { name, content,
       counts: { machines: Object.keys(machines).length, env: Object.keys(env).length, secrets: payload.secrets.length },
     }
   }
@@ -170,8 +176,8 @@ export function createAdmin(deps: AdminDeps) {
     return { payload: { machines, env, permissions, secrets }, createdAt: header.createdAt }
   }
 
-  async function previewImport(input: { content: string; passphrase: string }): Promise<ImportPreview> {
-    const { payload, createdAt } = await open(input.content, input.passphrase)
+  async function previewImport(input: BundleInput): Promise<ImportPreview> {
+    const { payload, createdAt } = await open(await bundleText(input), input.passphrase)
     const current = await service.store.exportAll()
     const strip = <T extends { updatedAt?: string }>(items: Record<string, T>) =>
       Object.fromEntries(Object.entries(items).map(([id, { updatedAt: _, ...rest }]) => [id, rest]))
@@ -183,8 +189,8 @@ export function createAdmin(deps: AdminDeps) {
     }
   }
 
-  async function applyImport(input: { content: string; passphrase: string; mode: "merge" | "replace"; localMachine?: string | null }) {
-    const { payload } = await open(input.content, input.passphrase)
+  async function applyImport(input: BundleInput & { mode: "merge" | "replace"; localMachine?: string | null }) {
+    const { payload } = await open(await bundleText(input), input.passphrase)
     if (input.localMachine && !payload.machines[input.localMachine] && (input.mode === "replace" || !await service.store.get(input.localMachine))) {
       throw new Error(`No machine ${input.localMachine} to mark as this computer`)
     }
@@ -219,3 +225,30 @@ export function createAdmin(deps: AdminDeps) {
   }
 }
 export type Admin = ReturnType<typeof createAdmin>
+
+type BundleInput = { content?: string; path?: string; passphrase: string }
+const MAX_BUNDLE_BYTES = 64 * 1024 * 1024
+
+/** The bundle text, given directly or as a file on this computer (the Desktop app picks the file, the server reads it). */
+async function bundleText(input: BundleInput): Promise<string> {
+  if (typeof input.content === "string") return input.content
+  if (!input.path) throw new Error("Choose a bundle file")
+  const path = input.path.startsWith("~/") ? joinBundle(bundleHome(), input.path.slice(2)) : input.path
+  if (!isAbsoluteBundle(path)) throw new Error("Give the bundle file's full path")
+  const info = await statBundle(path).catch(() => { throw new Error(`No file at ${path}`) })
+  if (!info.isFile()) throw new Error(`${path} is not a file`)
+  if (info.size > MAX_BUNDLE_BYTES) throw new Error(`${path} is too large for a bundle`)
+  return readBundleFile(path, "utf8")
+}
+
+/** Writes an export into the Downloads folder (never over an existing file) and returns its path. */
+async function saveDownload(name: string, content: string): Promise<string> {
+  const folder = joinBundle(bundleHome(), "Downloads")
+  const dot = name.lastIndexOf(".")
+  for (let n = 0; n < 100; n++) {
+    const path = joinBundle(folder, n ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : name)
+    try { await writeBundleFile(path, content, { flag: "wx", mode: 0o600 }); return path }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error }
+  }
+  throw new Error(`Could not find a free file name in ${folder}`)
+}

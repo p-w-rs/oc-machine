@@ -3,6 +3,8 @@ import type { Rpc } from "@opencode/plugin/rpc"
 // Shared by the server plugin and the GUI. Type-only import: the definition is plain data, so the server plugin needs
 // no OpenCode packages at runtime (the host provides them). Input is validated here and again by the handlers.
 const output = {} as const
+/** A handler that throws answers with its message (shown to the user), not the server's generic "RPC call failed". */
+const errors = { failed: { type: "object" } } as const
 const object = (properties: Record<string, unknown>, required: string[] = []) =>
   ({ type: "object", properties, required, additionalProperties: false }) as const
 const sessionID = { type: "string", minLength: 1, maxLength: 200 }
@@ -11,7 +13,7 @@ const effect = { enum: ["allow", "ask", "deny", null] }
 export const MachinesRpc = {
   id: "oc-machine.admin",
   methods: {
-    state: { input: object({ sessionID }), output },
+    state: { input: object({ sessionID }), output, errors },
     setCells: {
       input: object({
         expectedRevision: { type: "integer", minimum: 0 },
@@ -24,20 +26,20 @@ export const MachinesRpc = {
           }, ["entity", "capability", "effect"]),
         },
       }, ["changes"]),
-      output,
+      output, errors,
     },
-    setSecret: { input: object({ entity: { type: "string" }, name: { type: "string" }, value: { type: "string", minLength: 1, maxLength: 65536 } }, ["entity", "name", "value"]), output },
-    unsetSecret: { input: object({ entity: { type: "string" }, name: { type: "string" } }, ["entity", "name"]), output },
-    dismissRequest: { input: object({ id: { type: "string" } }, ["id"]), output },
-    setLocal: { input: object({ id: { type: ["string", "null"] } }, ["id"]), output },
-    exportBundle: { input: object({ passphrase: { type: "string" } }, ["passphrase"]), output },
-    previewImport: { input: object({ content: { type: "string", maxLength: 67108864 }, passphrase: { type: "string" } }, ["content", "passphrase"]), output },
+    setSecret: { input: object({ entity: { type: "string" }, name: { type: "string" }, value: { type: "string", minLength: 1, maxLength: 65536 } }, ["entity", "name", "value"]), output, errors },
+    unsetSecret: { input: object({ entity: { type: "string" }, name: { type: "string" } }, ["entity", "name"]), output, errors },
+    dismissRequest: { input: object({ id: { type: "string" } }, ["id"]), output, errors },
+    setLocal: { input: object({ id: { type: ["string", "null"] } }, ["id"]), output, errors },
+    exportBundle: { input: object({ passphrase: { type: "string" }, save: { type: "boolean" } }, ["passphrase"]), output, errors },
+    previewImport: { input: object({ content: { type: "string", maxLength: 67108864 }, path: { type: "string", minLength: 1, maxLength: 4000 }, passphrase: { type: "string" } }, ["passphrase"]), output, errors },
     applyImport: {
       input: object({
-        content: { type: "string", maxLength: 67108864 }, passphrase: { type: "string" },
+        content: { type: "string", maxLength: 67108864 }, path: { type: "string", minLength: 1, maxLength: 4000 }, passphrase: { type: "string" },
         mode: { enum: ["merge", "replace"] }, localMachine: { type: ["string", "null"] },
-      }, ["content", "passphrase", "mode"]),
-      output,
+      }, ["passphrase", "mode"]),
+      output, errors,
     },
   },
   events: {},
